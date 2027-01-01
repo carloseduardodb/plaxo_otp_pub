@@ -10,6 +10,15 @@ impl OtpGenerator {
     }
 
     pub fn generate_code(&self, secret: &str) -> Result<String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| AppError::InvalidSecret(format!("Failed to generate code: {}", e)))?
+            .as_secs();
+        self.generate_code_at(secret, now)
+    }
+
+    /// Code valid at `time`, in seconds since the Unix epoch.
+    pub fn generate_code_at(&self, secret: &str, time: u64) -> Result<String> {
         let clean_secret = self.clean_secret(secret);
         
         if clean_secret.is_empty() {
@@ -29,11 +38,7 @@ impl OtpGenerator {
             }
         };
         
-        let code = totp
-            .generate_current()
-            .map_err(|e| AppError::InvalidSecret(format!("Failed to generate code: {}", e)))?;
-        
-        Ok(code)
+        Ok(totp.generate(time))
     }
 
     fn clean_secret(&self, secret: &str) -> String {
@@ -94,6 +99,16 @@ mod tests {
         let code = generator.generate_code(secret).unwrap();
         assert_eq!(code.len(), 6);
         assert!(code.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn test_generate_code_at_matches_rfc6238() {
+        // RFC 6238 appendix B, SHA-1, truncated to 6 digits.
+        let generator = OtpGenerator::new();
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+        assert_eq!(generator.generate_code_at(secret, 59).unwrap(), "287082");
+        assert_eq!(generator.generate_code_at(secret, 1111111109).unwrap(), "081804");
     }
 
     #[test]

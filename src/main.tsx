@@ -1,13 +1,10 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import App from "./App";
-import "./App.css";
-import { MemoryManager } from "./config/performance";
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import '@fontsource-variable/geist';
+import App from './App';
+import './App.css';
 
-const memoryManager = MemoryManager.getInstance();
-memoryManager.startCleanup();
-
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,

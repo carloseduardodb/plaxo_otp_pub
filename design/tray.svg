@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Bandeja: só a forma, com dois reflexos para continuar legível a 16 px. -->
+  <clipPath id="sky"><path d="M0 0H1024V512H0Z"/></clipPath>
+  <circle cx="512" cy="330" r="266" fill="#eef4ec" clip-path="url(#sky)"/>
+  <path fill="#eef4ec" d="M352 592H672L722 734H302ZM272 818H752L802 960H222Z"/>
+</svg>

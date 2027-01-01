@@ -1,22 +1,17 @@
 [package]
 name = "plaxo-otp"
-version = "1.5.0"
+version = "2.0.0"
 description = "Plaxo OTP Generator"
 authors = ["Plaxo"]
 license = "MIT"
 repository = "https://github.com/carloseduardodb/plaxo_otp_pub"
 edition = "2021"
-rust-version = "1.70"
 
 [build-dependencies]
-tauri-build = { version = "1.5", features = [] }
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# O Tauri v1 exige que estas features batam exatamente com a allowlist do
-# tauri.conf.json. Ficam so as duas capacidades de clipboard que o codigo usa:
-# write-text para copiar o codigo, read-text para conferir antes de limpar.
-# fs-all e shell-open sairam por nao terem uso.
-tauri = { version = "1.5", features = ["clipboard-read-text", "clipboard-write-text", "system-tray", "wry"], default-features = false }
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 totp-rs = "5.0"
@@ -44,6 +39,7 @@ arboard = "3.3"
 [dev-dependencies]
 tempfile = "3"
 
-[features]
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
+# A copia de texto no Linux vai direto pelo GTK (ver src/clipboard.rs). A versao
+# tem de ser a mesma que o Tauri usa.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"

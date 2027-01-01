@@ -1,279 +1,286 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/tauri';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Shield, Lock } from 'lucide-react';
-import MasterPasswordModal from './components/MasterPasswordModal';
-import VirtualizedOtpList from './components/VirtualizedOtpList';
-import SearchBar from './components/SearchBar';
-import AddAppModal from './components/AddAppModal';
-import ImportModal from './components/ImportModal';
-import ConfirmModal from './components/ConfirmModal';
-import { useDebounce } from './hooks/useDebounce';
-import { useMemoryManager } from './hooks/useMemoryManager';
+import { CornerDownLeft, FileInput, Lock, Plus, Search } from 'lucide-react';
+import AddSheet from './components/AddSheet';
+import CodeCard from './components/CodeCard';
+import ConfirmSheet from './components/ConfirmSheet';
+import DriveButton from './components/DriveButton';
+import ImportSheet from './components/ImportSheet';
+import Ring from './components/Ring';
+import Sunset from './components/Sunset';
+import Unlock from './components/Unlock';
+import { useCountdown } from './hooks/useCountdown';
+import { normalize } from './identity';
+import { errorText, type AppCodes, type OtpApp } from './types';
 
-import { GoogleDriveSync } from './components/GoogleDriveSync';
+type OpenSheet = null | 'add' | 'import' | 'reset' | { remove: OtpApp };
 
-interface OtpApp {
-  id: string;
-  name: string;
-  secret: string;
-}
-
-function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+export default function App() {
+  const countdown = useCountdown();
+  const [unlocked, setUnlocked] = useState(false);
+  const [hasVault, setHasVault] = useState<boolean | null>(null);
   const [apps, setApps] = useState<OtpApp[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [showResetModal, setShowResetModal] = useState(false);
-  const [hasMasterPassword, setHasMasterPassword] = useState(false);
-  const [isVisible, setIsVisible] = useState(true);
-  const cleanupRef = useRef<NodeJS.Timeout>();
-  const { forceCleanup } = useMemoryManager();
+  const [codes, setCodes] = useState<Record<string, AppCodes>>({});
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<OpenSheet>(null);
+  const [notice, setNotice] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const copiedTimer = useRef<number>();
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      const visible = !document.hidden;
-      setIsVisible(visible);
-
-      if (!visible) {
-        cleanupRef.current = setTimeout(() => {
-          setSearchTerm('');
-          forceCleanup();
-        }, 5000);
-      } else {
-        if (cleanupRef.current) {
-          clearTimeout(cleanupRef.current);
-        }
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (cleanupRef.current) {
-        clearTimeout(cleanupRef.current);
-      }
-    };
-  }, [forceCleanup]);
-
-  useEffect(() => {
-    const checkMasterPassword = async () => {
-      try {
-        const exists = await invoke<boolean>('has_master_password');
-        setHasMasterPassword(exists);
-      } catch (error) {
-        console.error('Failed to check master password:', error);
-      }
-    };
-    checkMasterPassword();
+    invoke<boolean>('has_master_password').then(setHasVault, () => setHasVault(true));
   }, []);
 
-  // The backend locks the vault after a period without real input and emits
-  // this event. Drop the decrypted codes held in React state and return to the
-  // password prompt, otherwise the UI would keep showing them.
-  useEffect(() => {
-    const unlisten = listen('vault-locked', () => {
-      setIsAuthenticated(false);
-      setApps([]);
-      setSearchTerm('');
-      setShowAddModal(false);
-      setShowImportModal(false);
-    });
-
-    return () => {
-      void unlisten.then((off) => off());
-    };
+  // Tira da memória da interface tudo o que veio do cofre.
+  const forget = useCallback(() => {
+    setUnlocked(false);
+    setApps([]);
+    setCodes({});
+    setSearch('');
+    setSheet(null);
+    setCopied(null);
+    setNotice('');
   }, []);
 
-  // Report genuine interaction so the auto-lock only fires when the user is
-  // actually away. Throttled, since these events fire constantly.
+  // O backend tranca o cofre depois de um tempo sem uso.
   useEffect(() => {
-    if (!isAuthenticated) return;
+    const unlisten = listen('vault-locked', forget);
+    return () => { void unlisten.then((off) => off()); };
+  }, [forget]);
 
+  // Só interação de verdade adia o bloqueio automático.
+  useEffect(() => {
+    if (!unlocked) return;
     let lastSent = 0;
     const report = () => {
-      const now = Date.now();
-      if (now - lastSent < 20_000) return;
-      lastSent = now;
-      void invoke('touch_activity').catch(() => {
-        // A failed heartbeat should never break the UI; the worst case is an
-        // earlier lock.
-      });
+      if (Date.now() - lastSent < 20_000) return;
+      lastSent = Date.now();
+      invoke('touch_activity').catch(() => {});
     };
-
     report();
-
-    const events: Array<keyof DocumentEventMap> = [
-      'mousemove',
-      'mousedown',
-      'keydown',
-      'wheel',
-      'touchstart',
-    ];
+    const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'];
     events.forEach((name) => document.addEventListener(name, report, { passive: true }));
-
-    return () => {
-      events.forEach((name) => document.removeEventListener(name, report));
-    };
-  }, [isAuthenticated]);
+    return () => events.forEach((name) => document.removeEventListener(name, report));
+  }, [unlocked]);
 
   const loadApps = useCallback(async () => {
-    try {
-      const loadedApps = await invoke<OtpApp[]>('get_apps');
-      setApps(loadedApps);
-    } catch (error) {
-      console.error('Failed to load apps:', error);
-    }
+    const loaded = await invoke<OtpApp[]>('get_apps');
+    // A chave secreta também vem na resposta; a interface não precisa dela.
+    setApps(loaded.map(({ id, name }) => ({ id, name })));
   }, []);
 
-  const handleMasterPassword = useCallback(async (password: string) => {
+  useEffect(() => {
+    if (!unlocked || !countdown.visible) return;
+    let stale = false;
+    invoke<AppCodes[]>('get_codes').then(
+      (list) => {
+        if (!stale) setCodes(Object.fromEntries(list.map((c) => [c.id, c])));
+      },
+      (err) => setNotice(errorText(err, 'Não foi possível gerar os códigos')),
+    );
+    return () => { stale = true; };
+  }, [unlocked, apps, countdown.window, countdown.visible]);
+
+  useEffect(() => {
+    if (!countdown.visible) setSearch('');
+  }, [countdown.visible]);
+
+  const shown = useMemo(() => {
+    const term = normalize(search.trim());
+    return term ? apps.filter((app) => normalize(app.name).includes(term)) : apps;
+  }, [apps, search]);
+
+  const current = Math.min(selected, Math.max(shown.length - 1, 0));
+
+  const copy = useCallback(async (app: OtpApp | undefined) => {
+    const code = app && codes[app.id]?.current;
+    if (!app || !code) return;
     try {
-      const isValid = await invoke<boolean>('verify_master_password', { password });
-      if (isValid) {
-        setIsAuthenticated(true);
-        await loadApps();
+      await invoke('copy_to_clipboard', { text: code });
+      setNotice('');
+      setCopied(app.id);
+      window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(null), 1800);
+    } catch (err) {
+      setNotice(errorText(err, 'Não foi possível copiar'));
+    }
+  }, [codes]);
+
+  const lock = useCallback(async () => {
+    await invoke('lock_vault');
+    forget();
+  }, [forget]);
+
+  useEffect(() => {
+    if (!unlocked || sheet) return;
+    const onKey = (e: KeyboardEvent) => {
+      const command = e.ctrlKey || e.metaKey;
+      if (command && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setSheet('add');
+      } else if (command && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        void lock();
+      } else if (!command && !e.altKey && e.key.length === 1 && e.key !== ' '
+        && !(e.target instanceof HTMLInputElement)) {
+        // Começar a digitar em qualquer lugar já busca.
+        searchRef.current?.focus();
       }
-      return isValid;
-    } catch (error) {
-      console.error('Failed to verify password:', error);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [unlocked, sheet, lock]);
+
+  const move = (step: number) => {
+    const next = Math.max(0, Math.min(shown.length - 1, current + step));
+    setSelected(next);
+    document.querySelector(`[data-app="${shown[next]?.id}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
+
+  const onSearchKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      move(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Enter') {
+      void copy(shown[current]);
+    } else if (e.key === 'Escape') {
+      setSearch('');
+    }
+  };
+
+  const unlock = async (password: string) => {
+    try {
+      if (!(await invoke<boolean>('verify_master_password', { password }))) return false;
+      await loadApps();
+      setHasVault(true);
+      setSelected(0);
+      setUnlocked(true);
+      return true;
+    } catch {
       return false;
     }
-  }, [loadApps]);
+  };
 
-  const handleReset = useCallback(async () => {
-    try {
-      await invoke('reset_master_password');
-      setIsAuthenticated(false);
-      setApps([]);
-      setHasMasterPassword(false);
-      setShowResetModal(false);
-    } catch (error) {
-      console.error('Failed to reset:', error);
-    }
-  }, []);
-
-  const handleAddApp = useCallback(async (name: string, secret: string) => {
-    try {
-      await invoke('add_app', { name, secret });
-      await loadApps();
-    } catch (error) {
-      console.error('Failed to add app:', error);
-      // Re-throw with better error message
-      const errorMsg = typeof error === 'string' ? error : 'Erro ao adicionar aplicativo';
-      throw new Error(errorMsg);
-    }
-  }, [loadApps]);
-
-  const handleDeleteApp = useCallback(async (id: string) => {
-    try {
-      await invoke('delete_app', { appId: id });
-      await loadApps();
-    } catch (error) {
-      console.error('Failed to delete app:', error);
-    }
-  }, [loadApps]);
-
-  const debouncedSearchTerm = useDebounce(searchTerm, 300);
-
-  const filteredApps = useMemo(() => {
-    if (!debouncedSearchTerm.trim()) {
-      return apps;
-    }
-    return apps.filter(app =>
-      app.name.toLowerCase().includes(debouncedSearchTerm.toLowerCase())
-    );
-  }, [apps, debouncedSearchTerm]);
-
-  const displayApps = useMemo(() => {
-    if (!isVisible && filteredApps.length > 10) {
-      return filteredApps.slice(0, 10);
-    }
-    return filteredApps;
-  }, [filteredApps, isVisible]);
-
-  if (!isAuthenticated) {
+  if (!unlocked) {
     return (
-      <div className="auth-container">
-        <MasterPasswordModal
-          onSubmit={handleMasterPassword}
-          onReset={() => setShowResetModal(true)}
-          isFirstTime={!hasMasterPassword}
-        />
-
-        <ConfirmModal
-          isOpen={showResetModal}
-          title="Resetar Senha Mestre"
-          message="Esta ação irá apagar TODOS os seus dados e aplicativos cadastrados. Você terá que configurar uma nova senha mestre e adicionar todos os aplicativos novamente. Esta ação não pode ser desfeita."
-          confirmText="Sim, resetar tudo"
-          cancelText="Cancelar"
-          variant="danger"
-          onConfirm={handleReset}
-          onCancel={() => setShowResetModal(false)}
-        />
-      </div>
+      <>
+        <Sunset />
+        {hasVault !== null && (
+          <Unlock key={String(hasVault)} isFirstTime={!hasVault} onSubmit={unlock}
+            onReset={() => setSheet('reset')} />
+        )}
+        {sheet === 'reset' && (
+          <ConfirmSheet
+            title="Apagar tudo e recomeçar"
+            message="A senha mestre não pode ser recuperada. Para criar outra, é preciso apagar todas as contas guardadas neste computador. Isso não pode ser desfeito."
+            confirmText="Apagar tudo"
+            typeToConfirm="apagar"
+            onConfirm={async () => {
+              await invoke('reset_master_password');
+              setHasVault(false);
+            }}
+            onClose={() => setSheet(null)}
+          />
+        )}
+      </>
     );
   }
 
   return (
-    <div className="main-container relative">
-      <div className="content-container">
-        <div className="header-sticky">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-10 h-10 bg-plaxo-primary/10 rounded-xl">
-                <Shield className="w-5 h-5 text-plaxo-primary" />
-              </div>
-              <h1 className="text-xl font-heading font-bold text-plaxo-text">
-                Plaxo OTP
-              </h1>
-            </div>
-            <GoogleDriveSync />
-          </div>
-          <SearchBar
-            value={searchTerm}
-            onChange={setSearchTerm}
-            onAddClick={() => setShowAddModal(true)}
-            onImportClick={() => setShowImportModal(true)}
-          />
-        </div>
-        <div className="content-scrollable">
-          {displayApps.length === 0 ? (
-            <div className="flex items-center justify-center h-full">
-              <div className="text-center text-plaxo-text-secondary">
-                <div className="inline-flex items-center justify-center w-16 h-16 bg-plaxo-border/20 rounded-2xl mb-4">
-                  <Lock className="w-8 h-8" />
-                </div>
-                <p className="text-lg font-medium mb-2">Nenhum aplicativo cadastrado</p>
-                <p className="text-sm">Adicione seu primeiro aplicativo para começar a gerar códigos OTP</p>
-              </div>
-            </div>
-          ) : (
-            <VirtualizedOtpList
-              apps={displayApps}
-              onDelete={handleDeleteApp}
-              onEdit={loadApps}
-              isVisible={isVisible}
+    <>
+      <div className="shell">
+        <header className="bar">
+          <label className="search">
+            <Search size={17} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Buscar conta"
+              placeholder="Buscar conta"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setSelected(0); }}
+              onKeyDown={onSearchKey}
+              autoFocus
             />
+          </label>
+          <Ring secondsLeft={countdown.secondsLeft} />
+          <button className="add" onClick={() => setSheet('add')}
+            title="Adicionar conta (Ctrl+N)" aria-label="Adicionar conta">
+            <Plus size={20} strokeWidth={2.25} />
+          </button>
+        </header>
+
+        {notice && <p className="notice" role="alert">{notice}</p>}
+
+        {shown.length > 0 ? (
+          <ul className="cards">
+            {shown.map((app, index) => (
+              <CodeCard
+                key={app.id}
+                app={app}
+                codes={codes[app.id]}
+                secondsLeft={countdown.secondsLeft}
+                selected={index === current}
+                copied={copied === app.id}
+                onCopy={() => { setSelected(index); void copy(app); }}
+                onSelect={() => setSelected(index)}
+                onRename={async (name) => {
+                  try {
+                    await invoke('edit_app_name', { id: app.id, newName: name });
+                    await loadApps();
+                  } catch (err) {
+                    setNotice(errorText(err, 'Não foi possível renomear'));
+                  }
+                }}
+                onDelete={() => setSheet({ remove: app })}
+              />
+            ))}
+          </ul>
+        ) : apps.length > 0 ? (
+          <div className="empty">
+            <p>Nenhuma conta com “{search.trim()}”.</p>
+            <button className="button quiet" onClick={() => setSearch('')}>Limpar busca</button>
+          </div>
+        ) : (
+          <div className="empty">
+            <h2>Seu cofre está vazio</h2>
+            <p>Adicione uma conta pela chave ou pelo QR code, ou traga todas de uma vez do 2FAS.</p>
+            <button className="button" onClick={() => setSheet('add')}>Adicionar conta</button>
+            <button className="button quiet" onClick={() => setSheet('import')}>Importar do 2FAS</button>
+          </div>
+        )}
+        <footer className="foot">
+          <button onClick={() => void lock()} title="Trancar (Ctrl+L)">
+            <Lock size={15} />Trancar
+          </button>
+          <button onClick={() => setSheet('import')}>
+            <FileInput size={15} />Importar
+          </button>
+          <DriveButton onSynced={loadApps} onError={setNotice} />
+          {shown.length > 0 && (
+            <span className="foot-hint"><kbd><CornerDownLeft size={12} /></kbd>copia</span>
           )}
-        </div>
-
-        {showAddModal && (
-          <AddAppModal
-            onSubmit={handleAddApp}
-            onClose={() => setShowAddModal(false)}
-          />
-        )}
-
-        {showImportModal && (
-          <ImportModal
-            onClose={() => setShowImportModal(false)}
-            onImportComplete={loadApps}
-          />
-        )}
+        </footer>
+        <span className="visually-hidden" role="status">{copied ? 'Código copiado' : ''}</span>
       </div>
-    </div>
+
+      {sheet === 'add' && <AddSheet onAdded={loadApps} onClose={() => setSheet(null)} />}
+      {sheet === 'import' && <ImportSheet onImported={loadApps} onClose={() => setSheet(null)} />}
+      {sheet !== null && typeof sheet === 'object' && (
+        <ConfirmSheet
+          title={`Excluir ${sheet.remove.name}?`}
+          message="A chave será apagada deste computador. Antes, confira se você ainda consegue entrar nessa conta de outra forma."
+          confirmText="Excluir"
+          onConfirm={async () => {
+            await invoke('delete_app', { appId: sheet.remove.id });
+            await loadApps();
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
+    </>
   );
 }
-
-export default App;

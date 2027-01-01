@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clipboard;
 mod commands;
 mod crypto;
 mod google_drive;
@@ -11,10 +12,9 @@ mod sync;
 mod tray;
 mod types;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use state::AppState;
-use tray::{create_tray, handle_tray_event, update_tray_menu};
 
 /// How often the auto-lock timer checks for idleness.
 const LOCK_CHECK_INTERVAL_SECS: u64 = 15;
@@ -29,23 +29,18 @@ fn main() {
 
     tauri::Builder::<tauri::Wry>::new()
         .manage(state)
-        .system_tray(create_tray())
-        .on_system_tray_event(handle_tray_event)
-        .on_window_event(|event| match event.event() {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                let _ = event.window().hide();
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let _ = window.hide();
                 api.prevent_close();
             }
-            _ => {}
         })
         .setup(|app| {
-            // Initialize tray menu with correct autostart status
-            let autostart_enabled = commands::get_autostart_status().unwrap_or(false);
-            update_tray_menu(&app.handle(), autostart_enabled);
+            tray::create_tray(app.handle())?;
 
             // The app lives in the tray, so an unlocked vault would otherwise
             // stay unlocked for as long as the machine is on.
-            let handle = app.handle();
+            let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(LOCK_CHECK_INTERVAL_SECS));
 
@@ -60,7 +55,7 @@ fn main() {
                     // Tell the UI to drop back to the password prompt; without
                     // this it would keep rendering stale codes from its own
                     // React state.
-                    let _ = handle.emit_all("vault-locked", ());
+                    let _ = handle.emit("vault-locked", ());
                 }
             });
 
@@ -75,7 +70,7 @@ fn main() {
             commands::add_app,
             commands::edit_app_name,
             commands::delete_app,
-            commands::generate_otp,
+            commands::get_codes,
             commands::copy_to_clipboard,
             commands::import_2fas_file,
             commands::decode_qr_from_image,

@@ -39,13 +39,6 @@ impl AppState {
         self.apps.read().unwrap().clone()
     }
 
-    pub fn get_app_by_id(&self, id: &str) -> Option<OtpApp> {
-        self.apps.read().unwrap()
-            .iter()
-            .find(|app| app.id == id)
-            .cloned()
-    }
-
     pub fn set_apps(&self, apps: Vec<OtpApp>) {
         let mut apps_guard = self.apps.write().unwrap();
         *apps_guard = apps;

@@ -3,8 +3,10 @@ use std::io::prelude::*;
 use std::net::TcpListener;
 
 use auto_launch::AutoLaunchBuilder;
-use tauri::{AppHandle, ClipboardManager, Runtime};
+use serde::Serialize;
+use tauri::{AppHandle, Runtime};
 
+use crate::clipboard;
 use crate::crypto::{self, VaultKey};
 use crate::google_drive::GoogleDriveClient;
 use crate::otp::OtpGenerator;
@@ -201,36 +203,47 @@ pub fn delete_app(app_id: String, state: tauri::State<AppState>) -> Result<()> {
     Ok(())
 }
 
+/// The code valid now and the one that replaces it. `None` means the stored
+/// secret cannot produce codes.
+#[derive(Debug, Serialize)]
+pub struct AppCodes {
+    id: String,
+    current: Option<String>,
+    next: Option<String>,
+}
+
+/// Codes for every app at once: they all share the same 30-second window, so
+/// the UI asks once per window instead of once per app.
 #[tauri::command]
-pub fn generate_otp(app_id: String, state: tauri::State<AppState>) -> Result<String> {
-    let app = state.get_app_by_id(&app_id)
-        .ok_or(AppError::AppNotFound)?;
-    
+pub fn get_codes(state: tauri::State<AppState>) -> Result<Vec<AppCodes>> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| AppError::Io(e.to_string()))?
+        .as_secs();
+
     let otp_generator = OtpGenerator::new();
-    otp_generator.generate_code(&app.secret)
+    Ok(state
+        .get_apps()
+        .into_iter()
+        .map(|app| AppCodes {
+            current: otp_generator.generate_code_at(&app.secret, now).ok(),
+            next: otp_generator.generate_code_at(&app.secret, now + 30).ok(),
+            id: app.id,
+        })
+        .collect())
 }
 
 #[tauri::command]
 pub fn copy_to_clipboard<R: Runtime>(app: AppHandle<R>, text: String) -> Result<()> {
-    app.clipboard_manager()
-        .write_text(text.clone())
-        .map_err(|e| AppError::Io(format!("Failed to copy to clipboard: {}", e)))?;
+    clipboard::write_text(&app, text.clone())?;
 
     // A TOTP code stops being valid within the minute, but the clipboard keeps
     // it indefinitely and any process on the machine can read it. Clear it once
     // the code is certainly stale — but only if it is still ours, so we never
     // wipe something the user copied in the meantime.
-    let handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(CLIPBOARD_CLEAR_SECS));
-
-        let mut manager = handle.clipboard_manager();
-        if let Ok(Some(current)) = manager.read_text() {
-            if current == text {
-                let _ = manager.write_text(String::new());
-                tracing::debug!("Cleared OTP code from clipboard");
-            }
-        }
+        clipboard::clear_if_unchanged(&app, text);
     });
 
     Ok(())
@@ -333,18 +346,31 @@ pub fn decode_qr_from_clipboard() -> Result<crate::types::QrData> {
     Ok(result)
 }
 
-#[tauri::command]
-pub fn set_autostart(enabled: bool) -> Result<()> {
-    let exe_path = std::env::current_exe()
-        .map_err(AppError::from)?;
+fn auto_launch() -> Result<auto_launch::AutoLaunch> {
+    // Inside an AppImage, current_exe points at a mount under /tmp that is gone
+    // after the app closes. APPIMAGE holds the path of the real file.
+    let exe_path = match std::env::var_os("APPIMAGE") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::env::current_exe().map_err(AppError::from)?,
+    };
     let exe_str = exe_path.to_str()
         .ok_or_else(|| AppError::Io("Invalid executable path".to_string()))?;
-    
-    let auto_launch = AutoLaunchBuilder::new()
+
+    // On Linux the path goes verbatim into the Exec line of a .desktop file,
+    // where a space would end the command.
+    #[cfg(target_os = "linux")]
+    let exe_str = &format!("\"{}\"", exe_str);
+
+    AutoLaunchBuilder::new()
         .set_app_name("Plaxo OTP")
         .set_app_path(exe_str)
         .build()
-        .map_err(|e| AppError::Io(e.to_string()))?;
+        .map_err(|e| AppError::Io(e.to_string()))
+}
+
+#[tauri::command]
+pub fn set_autostart(enabled: bool) -> Result<()> {
+    let auto_launch = auto_launch()?;
 
     if enabled {
         auto_launch.enable()
@@ -361,18 +387,7 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
 
 #[tauri::command]
 pub fn get_autostart_status() -> Result<bool> {
-    let exe_path = std::env::current_exe()
-        .map_err(AppError::from)?;
-    let exe_str = exe_path.to_str()
-        .ok_or_else(|| AppError::Io("Invalid executable path".to_string()))?;
-    
-    let auto_launch = AutoLaunchBuilder::new()
-        .set_app_name("Plaxo OTP")
-        .set_app_path(exe_str)
-        .build()
-        .map_err(|e| AppError::Io(e.to_string()))?;
-
-    auto_launch.is_enabled()
+    auto_launch()?.is_enabled()
         .map_err(|e| AppError::Io(e.to_string()))
 }
 

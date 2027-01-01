@@ -1,86 +1,87 @@
-use tauri::{
-    AppHandle, CustomMenuItem, Manager, Runtime, SystemTray, SystemTrayEvent, SystemTrayMenu,
-};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::commands::{get_autostart_status, set_autostart};
 
-pub fn create_tray() -> SystemTray {
-    let open = CustomMenuItem::new("open".to_string(), "Open");
-    let autostart = CustomMenuItem::new("autostart".to_string(), "Start with system");
-    let quit = CustomMenuItem::new("quit".to_string(), "Quit");
-    
-    let tray_menu = SystemTrayMenu::new()
-        .add_item(open)
-        .add_native_item(tauri::SystemTrayMenuItem::Separator)
-        .add_item(autostart)
-        .add_native_item(tauri::SystemTrayMenuItem::Separator)
-        .add_item(quit);
-    
-    SystemTray::new().with_menu(tray_menu)
+pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
+    let autostart = CheckMenuItem::with_id(
+        app,
+        "autostart",
+        "Iniciar com o sistema",
+        true,
+        get_autostart_status().unwrap_or(false),
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open,
+            &PredefinedMenuItem::separator(app)?,
+            &autostart,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+
+    // The light silhouette suits Linux panels, and macOS recolors it as a
+    // template. Windows taskbars may be light, so they get the full-color icon.
+    #[cfg(not(windows))]
+    let icon = tauri::include_image!("icons/tray-icon.png");
+    #[cfg(windows)]
+    let icon = tauri::include_image!("icons/32x32.png");
+
+    TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .icon_as_template(true)
+        .tooltip("Plaxo OTP")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "open" => show_window(app),
+            "autostart" => toggle_autostart(&autostart),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        // Linux does not report tray clicks; there, the menu is the way in.
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+
+    Ok(())
 }
 
-pub fn handle_tray_event<R: Runtime>(app: &AppHandle<R>, event: SystemTrayEvent) {
-    match event {
-        SystemTrayEvent::LeftClick { .. } => {
-            if let Some(window) = app.get_window("main") {
-                if window.is_visible().unwrap_or(false) {
-                    let _ = window.hide();
-                } else {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
-        }
-        SystemTrayEvent::MenuItemClick { id, .. } => {
-            match id.as_str() {
-                "open" => {
-                    if let Some(window) = app.get_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
-                "autostart" => {
-                    // Toggle autostart
-                    match get_autostart_status() {
-                        Ok(current_status) => {
-                            if let Err(e) = set_autostart(!current_status) {
-                                tracing::error!("Failed to change autostart: {}", e);
-                            } else {
-                                // Update tray menu
-                                update_tray_menu(app, !current_status);
-                            }
-                        }
-                        Err(e) => tracing::error!("Failed to check autostart: {}", e),
-                    }
-                }
-                "quit" => {
-                    std::process::exit(0);
-                }
-                _ => {}
-            }
-        }
-        _ => {}
+fn show_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }
 
-pub fn update_tray_menu<R: Runtime>(app: &AppHandle<R>, autostart_enabled: bool) {
-    let open = CustomMenuItem::new("open".to_string(), "Open");
-    let autostart_text = if autostart_enabled {
-        "✓ Start with system"
-    } else {
-        "Start with system"
-    };
-    let autostart = CustomMenuItem::new("autostart".to_string(), autostart_text);
-    let quit = CustomMenuItem::new("quit".to_string(), "Quit");
-    
-    let tray_menu = SystemTrayMenu::new()
-        .add_item(open)
-        .add_native_item(tauri::SystemTrayMenuItem::Separator)
-        .add_item(autostart)
-        .add_native_item(tauri::SystemTrayMenuItem::Separator)
-        .add_item(quit);
-    
-    if let Err(e) = app.tray_handle().set_menu(tray_menu) {
-        tracing::error!("Failed to update tray menu: {}", e);
+fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
+    match app.get_webview_window("main") {
+        Some(window) if window.is_visible().unwrap_or(false) => {
+            let _ = window.hide();
+        }
+        _ => show_window(app),
     }
+}
+
+fn toggle_autostart<R: Runtime>(item: &CheckMenuItem<R>) {
+    let result = get_autostart_status().and_then(|enabled| set_autostart(!enabled));
+    if let Err(e) = result {
+        tracing::error!("Failed to change autostart: {}", e);
+    }
+    // The click already flipped the check mark; show what is really in effect.
+    let _ = item.set_checked(get_autostart_status().unwrap_or(false));
 }

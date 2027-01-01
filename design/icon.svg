@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Sol na linha da maré; o reflexo na água completa uma fechadura. -->
+  <clipPath id="tile"><rect x="48" y="48" width="928" height="928" rx="208"/></clipPath>
+  <clipPath id="sky"><path d="M0 0H1024V548H0Z"/></clipPath>
+  <g clip-path="url(#tile)">
+    <path fill="#ff8a66" d="M0 0H1024V1024H0Z"/>
+    <path fill="#17606c" d="M0 548H1024V1024H0Z"/>
+    <circle cx="512" cy="392" r="196" fill="#eef4ec" clip-path="url(#sky)"/>
+    <path fill="#eef4ec" d="M408 584H616L638 644H386ZM373 680H651L673 740H351ZM338 776H686L708 836H316Z"/>
+  </g>
+</svg>

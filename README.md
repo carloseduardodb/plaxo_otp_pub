@@ -34,20 +34,19 @@ Aplicação desktop para geração de códigos OTP (TOTP), com o cofre local cif
 - **Sync opcional** - O arquivo enviado ao Google Drive vai cifrado; o Google
   recebe o mesmo blob que está no disco, sem a chave
 
-### **Interface Moderna**
+### **Interface**
 
-- **Design System Plaxo** - Interface profissional e consistente
-- **Ícones das plataformas** - Reconhecimento visual automático
-- **Tema escuro** - Reduz fadiga visual
-- **Responsivo** - Adapta-se ao tamanho da janela
-- **Animações suaves** - Experiência fluida
+- **Cartões por conta** - Logo e cor da marca, para achar sem precisar ler
+- **Clique no cartão para copiar** - Sem botão pequeno para acertar
+- **Tema claro e escuro** - Acompanha o sistema
+- **Próximo código** - Aparece nos 8 segundos finais
+- **Teclado** - Digite para buscar, setas para escolher, Enter para copiar,
+  Ctrl+N para adicionar e Ctrl+L para trancar
 
 ### **Funcionalidades**
 
 - **Geração OTP automática** - Códigos TOTP de 6 dígitos
 - **Atualização em tempo real** - Renovação a cada 30 segundos
-- **Barra de progresso visual** - Indica tempo restante
-- **Cópia rápida** - Um clique para copiar código
 - **Importação 2FAS** - Migre facilmente do 2FAS
 - **Pesquisa inteligente** - Encontre apps rapidamente
 - **System tray** - Acesso rápido pela bandeja do sistema
@@ -58,38 +57,21 @@ Aplicação desktop para geração de códigos OTP (TOTP), com o cofre local cif
 
 Baixe a versão mais recente na [página de releases](https://github.com/carloseduardodb/plaxo_otp_pub/releases/latest):
 
-- **Windows**: `Plaxo-OTP_x.x.x_x64_en-US.msi`
-- **macOS**: `Plaxo-OTP_x.x.x_x64.dmg`
-- **Linux**: `plaxo-otp_x.x.x_amd64.deb` ou `plaxo-otp_x.x.x_amd64.AppImage`
+- **Windows**: `Plaxo.OTP_x.x.x_x64_en-US.msi`
+- **macOS**: `Plaxo.OTP_x.x.x_x64.dmg`
+- **Linux**: `Plaxo.OTP_x.x.x_amd64.deb` ou `Plaxo.OTP_x.x.x_amd64.AppImage`
 
-### Instalação no Ubuntu 24.04
+### Requisitos no Linux
 
-O Ubuntu 24.04 não inclui a biblioteca `libwebkit2gtk-4.0-37` necessária para o aplicativo. Para resolver isso:
-
-```bash
-# Adicione o repositório do Ubuntu 22.04 (Jammy)
-echo "deb http://br.archive.ubuntu.com/ubuntu jammy main" | sudo tee -a /etc/apt/sources.list
-
-# Atualize e instale as dependências necessárias
-sudo apt update
-sudo apt install libwebkit2gtk-4.0-dev libwebkit2gtk-4.0-37
-
-# Instale o Plaxo OTP
-sudo dpkg -i plaxo-otp_x.x.x_amd64.deb
-
-# Se houver problemas de dependências, execute:
-sudo apt --fix-broken install
-```
-
-**Nota**: Esta solução adiciona o repositório do Ubuntu 22.04 para instalar as bibliotecas webkit 4.0 necessárias. É uma solução temporária até que o aplicativo seja atualizado para usar webkit 4.1.
+A partir da 2.0.0 o app usa o webkit2gtk 4.1, presente no Ubuntu 22.04 e mais
+novos. Não é mais preciso adicionar repositórios antigos.
 
 ## Desenvolvimento
 
 ### Pré-requisitos
 
 - **Node.js** 18+
-- **Rust** 1.70+
-- **Tauri CLI**: `npm install -g @tauri-apps/cli`
+- **Rust** 1.92+
 
 ### Dependências do Sistema
 
@@ -236,13 +218,13 @@ Vale ser explícito, já que o cofre guarda segundo fator:
 
 - **React 18** - Interface moderna e reativa
 - **TypeScript** - Tipagem estática para maior confiabilidade
-- **Tailwind CSS** - Design system consistente
+- **CSS puro** - Estilos em `src/App.css`
 - **Lucide React** - Ícones profissionais
 
 ### Backend
 
 - **Rust** - Performance e segurança máximas
-- **Tauri** - Framework para aplicações desktop
+- **Tauri 2** - Framework para aplicações desktop
 - **TOTP-RS** - Geração de códigos OTP
 - **AES-GCM** - Criptografia de dados
 
@@ -250,7 +232,7 @@ Vale ser explícito, já que o cofre guarda segundo fator:
 
 ```toml
 [dependencies]
-tauri = "1.5"
+tauri = "2.13"
 serde = "1.0"
 totp-rs = "5.0"
 aes-gcm = "0.10"
